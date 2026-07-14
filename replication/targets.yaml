@@ -1,0 +1,179 @@
+# Replication-gate targets: published toplines from Pew Research Center,
+# "Jewish Americans in 2020" (May 11, 2021), verified against
+# pewresearch.org on 2026-07-06. Every value below is a PUBLISHED number
+# (nothing here is derived from the microdata). `metric` names a recipe in
+# src/naso/replication.py states which dataset and weight reproduce each target.
+#
+# Chapter titles as published:
+#   Overview   — https://www.pewresearch.org/religion/2021/05/11/jewish-americans-in-2020/
+#   Chapter 1  — "1. The size of the U.S. Jewish population"
+#                https://www.pewresearch.org/religion/2021/05/11/the-size-of-the-u-s-jewish-population/
+#   Chapter 2  — "2. Jewish identity and belief"
+#                https://www.pewresearch.org/religion/2021/05/11/jewish-identity-and-belief/
+#   Chapter 4  — "4. Marriage, families and children"
+#                https://www.pewresearch.org/religion/2021/05/11/marriage-families-and-children/
+#   Appendix A — "Appendix A: Survey methodology"
+#                https://www.pewresearch.org/religion/2021/05/11/appendix-a-survey-methodology-4-2/
+#                ("the margin of sampling error for the 4,718 net Jewish
+#                respondents is plus or minus 3.0 percentage points")
+#
+# Tolerances: percent toplines are published rounded to whole points, so
+# tolerance 1.0pp (well inside the published +/-3.0pp full-sample MOE);
+# population totals are published to 0.1M, tolerance 0.1M except the 7.5M
+# headline, whose own published components (5.8M + 1.8M) round to 7.6M —
+# Pew publishes "approximately 7.5 million", so it gets 0.15M.
+
+report:
+  title: "Jewish Americans in 2020"
+  publisher: "Pew Research Center"
+  published: "2021-05-11"
+  overview_url: "https://www.pewresearch.org/religion/2021/05/11/jewish-americans-in-2020/"
+
+targets:
+  - id: total_jewish_population_millions
+    metric: total_jewish_population_millions
+    published: 7.5
+    unit: millions
+    tolerance: 0.15
+    source: 'Chapter 1, "The size of the U.S. Jewish population": "7.5 million Jews of all ages in the United States, or 2.4% of the total U.S. population."'
+    dataset: household
+    weight: HHWEIGHT
+    recipe: >-
+      Adults JEWISHCAT in {1,2} plus children JEWISHCATCHILD in {1,2,3}
+      living in households (QKEY) with >=1 net-Jewish adult.
+
+  - id: jewish_adults_millions
+    metric: jewish_adults_millions
+    published: 5.8
+    unit: millions
+    tolerance: 0.1
+    source: 'Chapter 1: "approximately 5.8 million adults (2.4% of all U.S. adults) as Jewish."'
+    dataset: extended
+    weight: EXTWEIGHT
+    recipe: "Sum of EXTWEIGHT over JEWISHCAT in {1,2} (net Jewish adults)."
+
+  - id: children_raised_jewish_millions
+    metric: children_raised_jewish_millions
+    published: 1.8
+    unit: millions
+    tolerance: 0.1
+    source: 'Chapter 1: "1.8 million who are being raised Jewish in some way, such as 1.2 million who are being raised exclusively Jewish by religion."'
+    dataset: household
+    weight: HHWEIGHT
+    recipe: >-
+      Children with JEWISHCATCHILD in {1,2,3} in households with >=1
+      net-Jewish adult.
+
+  - id: children_in_jewish_households_millions
+    metric: children_in_jewish_households_millions
+    published: 2.4
+    unit: millions
+    tolerance: 0.1
+    source: 'Chapter 1: "2.4 million children living in the United States in households with at least one Jewish adult (3.2% of all U.S. children)."'
+    dataset: household
+    weight: HHWEIGHT
+    recipe: "All child rows in households with >=1 adult JEWISHCAT in {1,2}."
+
+  - id: pct_us_adults_jewish
+    metric: pct_us_adults_jewish
+    published: 2.4
+    unit: percent of U.S. adults
+    tolerance: 0.1
+    source: 'Overview: "as of 2020, 2.4% of U.S. adults are Jewish, including 1.7% who identify with the Jewish religion and 0.6% who are Jews of no religion."'
+    dataset: extended + screening
+    weight: EXTWEIGHT / SCRWEIGHT
+    recipe: >-
+      EXTWEIGHT total of JEWISHCAT in {1,2} over the SCRWEIGHT total of all
+      screened adults (screener weights sum to the U.S. adult population).
+
+  - id: pct_us_adults_jewish_by_religion
+    metric: pct_us_adults_jewish_by_religion
+    published: 1.7
+    unit: percent of U.S. adults
+    tolerance: 0.1
+    source: 'Overview (same sentence as pct_us_adults_jewish); Chapter 1: "4.2 million (1.7%) who identify as Jewish by religion".'
+    dataset: extended + screening
+    weight: EXTWEIGHT / SCRWEIGHT
+    recipe: "EXTWEIGHT total of JEWISHCAT == 1 over SCRWEIGHT total."
+
+  - id: pct_us_adults_jews_no_religion
+    metric: pct_us_adults_jews_no_religion
+    published: 0.6
+    unit: percent of U.S. adults
+    tolerance: 0.1
+    source: 'Overview (same sentence); Chapter 1: "1.5 million Jews of no religion (0.6%)".'
+    dataset: extended + screening
+    weight: EXTWEIGHT / SCRWEIGHT
+    recipe: "EXTWEIGHT total of JEWISHCAT == 2 over SCRWEIGHT total."
+
+  - id: pct_jews_of_no_religion
+    metric: pct_jews_of_no_religion
+    published: 27
+    unit: percent of Jewish adults
+    tolerance: 1.0
+    source: 'Overview: "about a quarter of U.S. Jewish adults (27%) do not identify with the Jewish religion."'
+    dataset: extended
+    weight: EXTWEIGHT
+    recipe: "JEWISHCAT == 2 share among JEWISHCAT in {1,2}."
+
+  - id: pct_orthodox
+    metric: pct_orthodox
+    published: 9
+    unit: percent of Jewish adults
+    tolerance: 1.0
+    source: 'Chapter 2, "Jewish identity and belief": "about one-in-ten (9%) identify with Orthodox Judaism."'
+    dataset: extended
+    weight: EXTWEIGHT
+    recipe: "BRANCH == 2 (Orthodox) share among JEWISHCAT in {1,2}."
+
+  - id: pct_reform
+    metric: pct_reform
+    published: 37
+    unit: percent of Jewish adults
+    tolerance: 1.0
+    source: 'Chapter 2: "More than half of U.S. Jews identify with the Reform (37%) or Conservative (17%) movements".'
+    dataset: extended
+    weight: EXTWEIGHT
+    recipe: "BRANCH == 3 (Reform) share among JEWISHCAT in {1,2}."
+
+  - id: pct_conservative
+    metric: pct_conservative
+    published: 17
+    unit: percent of Jewish adults
+    tolerance: 1.0
+    source: 'Chapter 2 (same sentence as pct_reform).'
+    dataset: extended
+    weight: EXTWEIGHT
+    recipe: "BRANCH == 1 (Conservative) share among JEWISHCAT in {1,2}."
+
+  - id: pct_intermarried_all
+    metric: pct_intermarried_all
+    published: 42
+    unit: percent of married Jewish adults
+    tolerance: 1.0
+    source: 'Chapter 4, "Marriage, families and children": "Fully 42% of all currently married Jewish respondents indicate they have a non-Jewish spouse."'
+    dataset: extended
+    weight: EXTWEIGHT
+    recipe: >-
+      SPJEWISHCAT in {3,4,5} share among MARITAL == 1 and
+      JEWISHCAT in {1,2}.
+
+  - id: pct_intermarried_since_2010
+    metric: pct_intermarried_since_2010
+    published: 61
+    unit: percent of Jews married since 2010
+    tolerance: 1.0
+    source: 'Chapter 4: "Among those who have gotten married since 2010, 61% are intermarried."'
+    dataset: extended
+    weight: EXTWEIGHT
+    recipe: "Same as pct_intermarried_all restricted to MYEAR == 5 (2010-2020)."
+
+  - id: pct_intermarried_nonorthodox_since_2010
+    metric: pct_intermarried_nonorthodox_since_2010
+    published: 72
+    unit: percent of non-Orthodox Jews married since 2010
+    tolerance: 1.0
+    source: 'Chapter 4: "If one excludes the Orthodox and looks only at non-Orthodox Jews who have gotten married since 2010, 72% are intermarried."'
+    dataset: extended
+    weight: EXTWEIGHT
+    recipe: "pct_intermarried_since_2010 further restricted to BRANCH != 2."
