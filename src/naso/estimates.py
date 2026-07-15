@@ -23,10 +23,10 @@ the table's pooling log with the triggering n; pooled cells carry their
 pooled label in every output.
 
 Citability: while docs/coding-rules.md is UNSIGNED, `python -m
-naso.estimates` prints the journal tables to STDOUT ONLY, wrapped in
-NONCITABLE banners, and refuses to write any file (`write_tables` raises
+naso.estimates` prints the journal tables to STDOUT ONLY, wrapped in NONCITABLE
+banners, and refuses to write any file (`write_tables` raises
 CitabilityError). Once the author signs the rules, the same command writes
-the twelve paper-facing files under findings/tables/.
+the thirteen paper-facing files under findings/tables/.
 
 What the data support (verified against the shipped .sav files):
 
@@ -135,6 +135,8 @@ COHORTS: tuple[tuple[int, str], ...] = (
     (3, "50-64"),
     (4, "65+"),
 )
+
+CHRISTIAN_LINKED_RELIGMOD = frozenset({1, 2, 3, 4, 13, 14, 15, 22, 97})
 
 
 class CitabilityError(RuntimeError):
@@ -1328,7 +1330,8 @@ def father_only_identity_decomposition(
     partition = (
         ("Inside Pew net-Jewish categories", father_only & net_jewish),
         (
-            "Outside net-Jewish categories but currently self-identifies",
+            "Outside net-Jewish categories but meets affirmative "
+            "reconstruction",
             father_only & ~net_jewish & self_identifies,
         ),
         (
@@ -1429,13 +1432,113 @@ def father_only_identity_decomposition(
             "components beneath the outside-net subtotal) partition all "
             "father-only "
             "respondents. The first of those rows is inside JEWISHCAT {1,2}; "
-            "the second is outside that boundary but meets the affirmative "
-            "self-identification rule; the third has no affirmative current "
-            "Jewish self-identification under that rule.",
+            "the second is outside that boundary but meets the released-"
+            "variable affirmative reconstruction; the third has no "
+            "affirmative current Jewish self-identification under that "
+            "reconstruction.",
             "The last row is broader than the screener BG-N definition: "
             "BG-N additionally requires an explicit aside-from-religion no "
             "and Jewish upbringing or parentage. It therefore need not equal "
             "the conditional BG-N apportionment exactly.",
+        ),
+    )
+
+
+def father_only_current_religion(
+    ext: pd.DataFrame,
+    n_replicates: int = N_REPLICATES,
+    scale: float = 1e-6,
+) -> Table:
+    """Current-religion composition of the father-only headline cell.
+
+    Version-0.4 referee-response analysis. The two branches exhaust
+    father-only respondents who are outside Pew's net-Jewish categories but
+    meet the released-variable affirmative reconstruction. Finer route and
+    religion-family splits fail the signed release rule.
+    """
+    classified = classify_frame(ext)
+    self_identifies = jewish_self_identification_flags(ext)[
+        "any_self_identifies"
+    ]
+    base = (
+        classified["parentage_class"].eq(F_ONLY)
+        & ~classified["ident_j"]
+        & self_identifies
+    )
+    christian = base & ext["RELIGMOD"].isin(CHRISTIAN_LINKED_RELIGMOD)
+    other = base & ~ext["RELIGMOD"].isin(CHRISTIAN_LINKED_RELIGMOD)
+    if not (christian | other).equals(base) or (christian & other).any():
+        raise IngestError("current-religion branches do not partition base")
+
+    unit = "M" if scale == 1e-6 else ""
+    row_specs = (
+        ("Explicitly Christian-linked present-religion code", christian),
+        (
+            "All other present-religion codes (exhaustive residual)",
+            other,
+        ),
+    )
+    rows = []
+    for label, mask in row_specs:
+        rows.append(
+            Row(
+                label,
+                (
+                    make_cell(
+                        weighted_total(
+                            ext,
+                            mask,
+                            "EXTWEIGHT",
+                            n_replicates=n_replicates,
+                        ).scaled(scale),
+                        unit,
+                        int(mask.sum()),
+                    ),
+                    _share_cell(
+                        ext,
+                        mask,
+                        base,
+                        "EXTWEIGHT",
+                        n_replicates,
+                    ),
+                ),
+            )
+        )
+
+    protected = apply_complement([row.cells[1] for row in rows])
+    rows = [
+        Row(
+            row.label,
+            (
+                replace(row.cells[0], status=COMPLEMENT)
+                if protected[i].status == COMPLEMENT
+                else row.cells[0],
+                protected[i],
+            ),
+        )
+        for i, row in enumerate(rows)
+    ]
+    return Table(
+        table_id="father-only-current-religion",
+        title=(
+            "Present-religion composition of father-only respondents "
+            "outside the net-Jewish boundary who meet the affirmative rule"
+        ),
+        columns=("weighted population", "share of headline cell"),
+        rows=tuple(rows),
+        preamble=(POST_REGISTRATION_PREAMBLE,),
+        notes=(
+            WEIGHTED_N_NOTE,
+            "Base: JPARENTS=2 respondents outside JEWISHCAT {1,2} who "
+            "meet the released-variable affirmative reconstruction.",
+            "Christian-linked RELIGMOD codes are 1, 2, 3, 4, 13, 14, 15, "
+            "22, and 97, following the public-use codebook labels. The "
+            "second row is their exhaustive complement, not a homogeneous "
+            "religion category; its possible code domain spans non-Christian, "
+            "no-religion, and unascertained values.",
+            "Finer backcode/aside, religion-family, and analogous mother-only "
+            "splits are not released because the signed suppression and "
+            "complement rules withhold their thin branches.",
         ),
     )
 
@@ -1887,6 +1990,38 @@ def _product_estimate(
     )
 
 
+def _independent_product_estimate(
+    scr: pd.DataFrame,
+    bgn_mask: pd.Series,
+    ext: pd.DataFrame,
+    numer: pd.Series,
+    denom: pd.Series,
+    n_replicates: int,
+    t_crit: float = T_CRIT_95_DF99,
+) -> JackknifeEstimate:
+    """First-order product variance with cross-file covariance set to zero."""
+    total = weighted_total(
+        scr, bgn_mask, "SCRWEIGHT", n_replicates=n_replicates
+    )
+    share = weighted_share(
+        ext, numer, "EXTWEIGHT", denom, n_replicates=n_replicates
+    )
+    point = total.point * share.point
+    variance = (
+        share.point**2 * total.se**2
+        + total.point**2 * share.se**2
+    )
+    se = float(np.sqrt(variance))
+    return JackknifeEstimate(
+        point=point,
+        se=se,
+        ci_low=point - t_crit * se,
+        ci_high=point + t_crit * se,
+        n_unweighted=int(numer.sum()),
+        n_replicates=n_replicates,
+    )
+
+
 def _linked_bgn_completer_mask(
     scr: pd.DataFrame,
     ext: pd.DataFrame,
@@ -1943,6 +2078,10 @@ def pn_sizing(
     # The addendum requires linkage/completer invariants to pass before any
     # estimate is calculated, even though exact linkage is only a sensitivity.
     exact_denom = _linked_bgn_completer_mask(scr, ext)
+    if not ext.loc[exact_denom, "JEWISHCAT"].eq(3).all():
+        raise IngestError(
+            "linked exact-BG-N denominator is not nested in JEWISHCAT=3"
+        )
     bgn = weighted_total(
         scr, bgn_mask, "SCRWEIGHT", n_replicates=n_replicates
     ).scaled(scale)
@@ -1956,6 +2095,14 @@ def pn_sizing(
         n_replicates=n_replicates,
     )
     pn_exact = _product_estimate(
+        scr,
+        bgn_mask,
+        ext,
+        exact_numer,
+        exact_denom,
+        n_replicates,
+    ).scaled(scale)
+    pn_exact_independent = _independent_product_estimate(
         scr,
         bgn_mask,
         ext,
@@ -1997,6 +2144,14 @@ def pn_sizing(
     pn_primary = _product_estimate(
         scr, bgn_mask, ext, numer3, denom3, n_replicates
     ).scaled(scale)
+    pn_primary_independent = _independent_product_estimate(
+        scr,
+        bgn_mask,
+        ext,
+        numer3,
+        denom3,
+        n_replicates,
+    ).scaled(scale)
 
     denom34 = ext["JEWISHCAT"].isin([3, 4])
     numer34 = denom34 & ext["JPARENTS"].eq(2)
@@ -2005,6 +2160,14 @@ def pn_sizing(
     )
     pn_variant = _product_estimate(
         scr, bgn_mask, ext, numer34, denom34, n_replicates
+    ).scaled(scale)
+    pn_variant_independent = _independent_product_estimate(
+        scr,
+        bgn_mask,
+        ext,
+        numer34,
+        denom34,
+        n_replicates,
     ).scaled(scale)
 
     # Signed coding-rules sensitivity (ii): the wider of point +/- 10pp and
@@ -2032,6 +2195,7 @@ def pn_sizing(
     bgn_answered_religion = (
         bgn_mask & scr["RELIGMOD"].notna() & ~scr["RELIGMOD"].eq(99)
     )
+    bgn_unanswered_religion = bgn_mask & ~bgn_answered_religion
     bgn_answered = weighted_total(
         scr,
         bgn_answered_religion,
@@ -2046,6 +2210,27 @@ def pn_sizing(
         denom3,
         n_replicates,
     ).scaled(scale)
+
+    answered_total_cell = make_cell(
+        bgn_answered,
+        "M" if scale == 1e-6 else "",
+        int(bgn_answered_religion.sum()),
+    )
+    answered_product_cell = make_cell(
+        pn_answered,
+        "M" if scale == 1e-6 else "",
+        int(numer3.sum()),
+    )
+    difference_n = int(bgn_unanswered_religion.sum())
+    answered_total_cell = apply_complement(
+        [answered_total_cell, make_cell(None, answered_total_cell.unit, difference_n)]
+    )[0]
+    answered_product_cell = apply_complement(
+        [
+            answered_product_cell,
+            make_cell(None, answered_product_cell.unit, difference_n),
+        ]
+    )[0]
 
     # Sensitivity (iii): household-file triangulation of the BG-N total.
     # The pre-registered RAISE=1 & JEWISHCAT=5 cell falls below the release
@@ -2075,6 +2260,14 @@ def pn_sizing(
             (make_cell(pn_primary, unit, int(numer3.sum())),),
         ),
         Row(
+            "Post-review no-covariance diagnostic: signed primary product",
+            (
+                make_cell(
+                    pn_primary_independent, unit, int(numer3.sum())
+                ),
+            ),
+        ),
+        Row(
             "Post-registration sensitivity: father-only share among linked "
             "exact-BG-N completers",
             (
@@ -2089,12 +2282,29 @@ def pn_sizing(
             (make_cell(pn_exact, unit, int(exact_numer.sum())),),
         ),
         Row(
+            "Post-review no-covariance diagnostic: linked exact-BG-N product",
+            (
+                make_cell(
+                    pn_exact_independent, unit, int(exact_numer.sum())
+                ),
+            ),
+        ),
+        Row(
             "Sensitivity (i): share among JEWISHCAT in {3,4}",
             (make_cell(share34.scaled(100), "%", int(numer34.sum())),),
         ),
         Row(
             "Sensitivity (i): population under that share",
             (make_cell(pn_variant, unit, int(numer34.sum())),),
+        ),
+        Row(
+            "Post-review no-covariance diagnostic: JEWISHCAT in {3,4} "
+            "product",
+            (
+                make_cell(
+                    pn_variant_independent, unit, int(numer34.sum())
+                ),
+            ),
         ),
         Row(
             "Sensitivity (ii): population under prespecified share bound",
@@ -2123,26 +2333,12 @@ def pn_sizing(
         Row(
             "Post-registration diagnostic: BG-N pool excluding missing/"
             "not-answered RELIGMOD",
-            (
-                replace(
-                    make_cell(
-                        bgn_answered,
-                        unit,
-                        int(bgn_answered_religion.sum()),
-                    ),
-                    status=COMPLEMENT,
-                ),
-            ),
+            (answered_total_cell,),
         ),
         Row(
             "Post-registration diagnostic: primary population under that "
             "BG-N pool",
-            (
-                replace(
-                    make_cell(pn_answered, unit, int(numer3.sum())),
-                    status=COMPLEMENT,
-                ),
-            ),
+            (answered_product_cell,),
         ),
         Row(
             "Sensitivity (iii): household triangulation "
@@ -2195,7 +2391,9 @@ def pn_sizing(
             "BG-N noncompleter to not-father-only (lower) or father-only "
             "(upper), and report a sampling CI for each endpoint.",
             "Product CIs pair SCRWEIGHTi with EXTWEIGHTi "
-            "replicate-by-replicate.",
+            "replicate-by-replicate. The post-review no-covariance rows use "
+            "the first-order independent delta variance and are diagnostics, "
+            "not conservative bounds.",
             "For product rows, the displayed n is the unweighted father-only "
             "numerator in the apportionment sample; the Screening pool n and "
             "the apportionment denominator appear in the component rows.",
@@ -2863,6 +3061,7 @@ def build_journal_tables(
         age_specific_identity_contrasts(ext, n_replicates),
         age_identity_interaction_tests(ext, n_replicates),
         father_only_identity_decomposition(ext, n_replicates),
+        father_only_current_religion(ext, n_replicates),
         attachment_exclusion_by_parentage(ext, n_replicates),
         father_minus_mother_contrasts(ext, n_replicates),
         participation_by_parentage(ext, n_replicates),
@@ -2915,7 +3114,7 @@ def write_tables(
 def main() -> int:
     signed = rules_signed()
     version = rules_version()
-    tables = build_journal_tables(Frames())
+    tables = build_tables(Frames())
     if signed:
         paths = write_tables(tables)
         print(f"coding-rules v{version} SIGNED — wrote {len(paths)} tables:")

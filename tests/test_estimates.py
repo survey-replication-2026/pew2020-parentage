@@ -30,6 +30,7 @@ from naso.estimates import (
     father_minus_mother_contrasts,
     father_only_share_exactly_one_by_age,
     father_only_identity_decomposition,
+    father_only_current_religion,
     format_cell,
     haredi_profile,
     identification_by_parentage_and_age,
@@ -626,12 +627,84 @@ class TestPostRegistrationParentageTables:
         ][0].value.point == 100.0
         assert rows["Inside Pew net-Jewish categories"][0].value.point == 100.0
         assert rows[
-            "Outside net-Jewish categories but currently self-identifies"
+            "Outside net-Jewish categories but meets affirmative "
+            "reconstruction"
         ][0].value.point == 0.0
         assert rows[
             "Outside both the net-Jewish boundary and affirmative current "
             "self-identification"
         ][0].value.point == 100.0
+
+    def test_father_only_current_religion_is_exhaustive(self):
+        ext = ext_frame(
+            (
+                60,
+                dict(
+                    JPARENTS=2,
+                    JEWISHCAT=3,
+                    RELIGMOD=1,
+                    RELCONSIDER_A=1,
+                    AGE4CAT=1,
+                ),
+            ),
+            (
+                40,
+                dict(
+                    JPARENTS=2,
+                    JEWISHCAT=3,
+                    RELIGMOD=6,
+                    RELCONSIDER_A=1,
+                    AGE4CAT=1,
+                ),
+            ),
+            (100, dict(JPARENTS=2, JEWISHCAT=1, AGE4CAT=1)),
+        )
+        rows = self._rows(
+            father_only_current_religion(
+                ext, n_replicates=N_REPS, scale=1.0
+            )
+        )
+        christian = rows[
+            "Explicitly Christian-linked present-religion code"
+        ]
+        residual = rows[
+            "All other present-religion codes (exhaustive residual)"
+        ]
+        assert christian[0].value.point == pytest.approx(60.0)
+        assert christian[1].value.point == pytest.approx(60.0)
+        assert residual[0].value.point == pytest.approx(40.0)
+        assert residual[1].value.point == pytest.approx(40.0)
+
+    def test_father_only_current_religion_applies_complement_rule(self):
+        ext = ext_frame(
+            (
+                20,
+                dict(
+                    JPARENTS=2,
+                    JEWISHCAT=3,
+                    RELIGMOD=1,
+                    RELCONSIDER_A=1,
+                    AGE4CAT=1,
+                ),
+            ),
+            (
+                80,
+                dict(
+                    JPARENTS=2,
+                    JEWISHCAT=3,
+                    RELIGMOD=6,
+                    RELCONSIDER_A=1,
+                    AGE4CAT=1,
+                ),
+            ),
+        )
+        rows = self._rows(
+            father_only_current_religion(
+                ext, n_replicates=N_REPS, scale=1.0
+            )
+        )
+        statuses = [cell.status for row in rows.values() for cell in row]
+        assert statuses == [SUPPRESSED, SUPPRESSED, COMPLEMENT, COMPLEMENT]
 
     def test_age_standardization_reports_both_identity_constructs(self):
         blocks = []
@@ -945,6 +1018,63 @@ class TestPnSizing:
         assert product.status == COMPLEMENT
         assert "suppressed" in format_cell(total)
         assert "100" not in format_cell(total)
+
+    def test_answered_religion_complement_status_is_data_driven(
+        self, frames
+    ):
+        scr, ext, hh = frames
+        scr = scr.copy()
+        # Thirty protocol-pool rows have unascertained religion. The
+        # difference is therefore releasable and must not trigger an
+        # unconditional complement status.
+        scr.loc[:29, "RELIGMOD"] = np.nan
+        cells = self._cells(
+            pn_sizing(scr, ext, hh, n_replicates=N_REPS, scale=1.0)
+        )
+        total = cells[
+            "Post-registration diagnostic: BG-N pool excluding missing/"
+            "not-answered RELIGMOD"
+        ]
+        product = cells[
+            "Post-registration diagnostic: primary population under that "
+            "BG-N pool"
+        ]
+        assert total.status == FLAG
+        assert product.status == FLAG
+
+    def test_exact_bgn_denominator_must_be_nested_in_category_3(
+        self, frames
+    ):
+        scr, ext, hh = frames
+        ext = ext.copy()
+        ext.loc[0, "JEWISHCAT"] = 4
+        with pytest.raises(IngestError, match="not nested in JEWISHCAT=3"):
+            pn_sizing(scr, ext, hh, n_replicates=N_REPS, scale=1.0)
+
+    def test_no_covariance_product_uses_independent_delta_variance(self):
+        scr = scr_frame(n_bgn=100, n_other=0, weight=1.0)
+        ext = ext_frame(
+            (40, dict(JPARENTS=2, JEWISHCAT=3, AGE4CAT=1)),
+            (60, dict(JPARENTS=1, JEWISHCAT=3, AGE4CAT=1)),
+        )
+        ext["QKEY"] = range(len(ext))
+        # Give the two components nonzero, intentionally different replicate
+        # spreads so the independent formula can be checked directly.
+        scr["SCRWEIGHT1"] = 1.2
+        ext.loc[ext["JPARENTS"].eq(2), "EXTWEIGHT2"] = 1.5
+        hh = hh_frame(n_tri=35, n_other=0)
+        cells = self._cells(
+            pn_sizing(scr, ext, hh, n_replicates=N_REPS, scale=1.0)
+        )
+        paired = cells[
+            "Nonidentifying father-only population, signed primary "
+            "(BG-N x JEWISHCAT=3 share)"
+        ].value
+        independent = cells[
+            "Post-review no-covariance diagnostic: signed primary product"
+        ].value
+        assert independent.point == pytest.approx(paired.point)
+        assert independent.se != pytest.approx(paired.se)
 
     def test_variant_ii_bounds_use_wider_of_pp10_and_ci(self, frames):
         # Zero-variance replicates: CI width 0 < 20pp -> +/-10pp wins.

@@ -86,6 +86,112 @@ if (nrow(ext) != 5881L || nrow(scr) != 68398L || nrow(hh) != 13526L) {
   stop("Pew row-count invariant failed")
 }
 
+audit_replicate_alignment <- function(scr, ext, cutoff = 1.5) {
+  if (anyNA(scr$QKEY) || anyDuplicated(scr$QKEY) ||
+      anyNA(ext$QKEY) || anyDuplicated(ext$QKEY)) {
+    stop("R replicate audit requires nonmissing, unique QKEY values")
+  }
+  completed_keys <- scr$QKEY[scr$EXTCOMP %in% 1]
+  if (!setequal(completed_keys, ext$QKEY) ||
+      length(completed_keys) != nrow(ext)) {
+    stop("R replicate audit found a Screening/Extended completer-key mismatch")
+  }
+  linked_index <- match(ext$QKEY, scr$QKEY)
+  if (anyNA(linked_index) || any(!(scr$EXTCOMP[linked_index] %in% 1))) {
+    stop("R replicate audit could not link every Extended completer")
+  }
+  linked_scr <- scr[linked_index, , drop = FALSE]
+  scr_factor <- as.matrix(linked_scr[rep_names("SCRWEIGHT")]) /
+    linked_scr$SCRWEIGHT
+  ext_factor <- as.matrix(ext[rep_names("EXTWEIGHT")]) / ext$EXTWEIGHT
+  ordinary <- scr_factor[scr_factor > 0 & scr_factor <= cutoff]
+  doubled <- scr_factor[scr_factor > cutoff]
+  if (length(ordinary) == 0L || length(doubled) == 0L ||
+      !(max(ordinary) < cutoff && cutoff < min(doubled))) {
+    stop("R replicate audit cutoff is not in a clean observed gap")
+  }
+
+  rows <- lapply(seq_len(N_REPS), function(i) {
+    deleted_mask <- scr_factor[, i] == 0
+    doubled_mask <- scr_factor[, i] > cutoff
+    if (!any(deleted_mask) || !any(doubled_mask)) {
+      stop("R replicate audit has an empty group for suffix ", i)
+    }
+    deleted_means <- colMeans(ext_factor[deleted_mask, , drop = FALSE])
+    deleted_order <- order(deleted_means)
+    deleted_best <- deleted_order[1]
+    deleted_margin <- deleted_means[deleted_order[2]] -
+      deleted_means[deleted_best]
+
+    doubled_means <- colMeans(ext_factor[doubled_mask, , drop = FALSE])
+    doubled_order <- order(doubled_means, decreasing = TRUE)
+    doubled_best <- doubled_order[1]
+    doubled_margin <- doubled_means[doubled_best] -
+      doubled_means[doubled_order[2]]
+
+    correlations <- vapply(seq_len(N_REPS), function(j) {
+      stats::cor(scr_factor[, i], ext_factor[, j])
+    }, numeric(1))
+    correlation_order <- order(correlations, decreasing = TRUE)
+    correlation_best <- correlation_order[1]
+    correlation_margin <- correlations[correlation_best] -
+      correlations[correlation_order[2]]
+    passed <- deleted_best == i && doubled_best == i &&
+      correlation_best == i && deleted_margin > 0 &&
+      doubled_margin > 0 && correlation_margin > 0
+    data.frame(
+      replicate_index = i,
+      deleted_best_suffix = deleted_best,
+      deleted_margin = deleted_margin,
+      doubled_best_suffix = doubled_best,
+      doubled_margin = doubled_margin,
+      correlation_best_suffix = correlation_best,
+      same_suffix_correlation = correlations[i],
+      correlation_margin = correlation_margin,
+      pass = passed,
+      check.names = FALSE
+    )
+  })
+  do.call(rbind, rows)
+}
+
+alignment_r <- audit_replicate_alignment(scr, ext)
+alignment_path <- file.path(out_dir, "replicate-index-alignment.csv")
+if (!file.exists(alignment_path)) {
+  stop(
+    "Missing Python alignment artifact: run ",
+    "validation/audit_replicate_alignment.py first"
+  )
+}
+alignment_python <- read.csv(
+  alignment_path, stringsAsFactors = FALSE, check.names = FALSE
+)
+if (!identical(names(alignment_python), names(alignment_r)) ||
+    nrow(alignment_python) != N_REPS) {
+  stop("Python/R replicate-alignment artifact shape differs")
+}
+alignment_integer_fields <- c(
+  "replicate_index", "deleted_best_suffix", "doubled_best_suffix",
+  "correlation_best_suffix"
+)
+if (!all(vapply(alignment_integer_fields, function(field) {
+  identical(as.integer(alignment_python[[field]]), as.integer(alignment_r[[field]]))
+}, logical(1)))) {
+  stop("Python/R replicate-alignment suffix decisions differ")
+}
+alignment_numeric_fields <- c(
+  "deleted_margin", "doubled_margin", "same_suffix_correlation",
+  "correlation_margin"
+)
+alignment_max_diff <- max(vapply(alignment_numeric_fields, function(field) {
+  max(abs(alignment_python[[field]] - alignment_r[[field]]))
+}, numeric(1)))
+alignment_python_pass <- tolower(as.character(alignment_python$pass)) == "true"
+if (alignment_max_diff > TOLERANCE ||
+    !all(alignment_python_pass) || !all(alignment_r$pass)) {
+  stop("Python/R replicate-alignment scores failed")
+}
+
 make_design <- function(data, prefix) {
   design <- survey::svrepdesign(
     variables = data,
@@ -152,6 +258,15 @@ manual_product <- function(scr_mask, ext_numer, ext_denom, scale = 1) {
     one(scr[[paste0("SCRWEIGHT", i)]], ext[[paste0("EXTWEIGHT", i)]])
   }, numeric(1))
   manual_jk(point, reps)
+}
+
+independent_product <- function(scr_mask, ext_numer, ext_denom, scale = 1) {
+  total <- survey_total(scr_design, scr_mask, scale)
+  share <- survey_share(ext_design, ext_numer, ext_denom, 1)
+  list(
+    point = total$point * share$point,
+    se = sqrt(share$point^2 * total$se^2 + total$point^2 * share$se^2)
+  )
 }
 
 status_for <- function(n) {
@@ -552,7 +667,7 @@ decomposition <- stats::setNames(
     "All father-only respondents",
     "Outside Pew net-Jewish categories (subtotal)",
     "Inside Pew net-Jewish categories",
-    "Outside net-Jewish categories but currently self-identifies",
+    "Outside net-Jewish categories but meets affirmative reconstruction",
     paste0(
       "Outside both the net-Jewish boundary and affirmative current ",
       "self-identification"
@@ -573,6 +688,42 @@ for (label in names(decomposition)) {
 }
 suppress_count_partition_complement(
   "father-only-identity-decomposition", "share of father-only group"
+)
+
+# father-only-current-religion: 2 rows x 2 columns
+headline_base <- outside_net & self_identifies
+christian_linked_codes <- c(1, 2, 3, 4, 13, 14, 15, 22, 97)
+religion_partition <- stats::setNames(
+  list(
+    headline_base & ext$RELIGMOD %in% christian_linked_codes,
+    headline_base & !(ext$RELIGMOD %in% christian_linked_codes)
+  ),
+  c(
+    "Explicitly Christian-linked present-religion code",
+    "All other present-religion codes (exhaustive residual)"
+  )
+)
+if (!all(Reduce(`|`, religion_partition) == headline_base) ||
+    any(Reduce(`&`, religion_partition))) {
+  stop("R current-religion branches do not partition headline base")
+}
+for (label in names(religion_partition)) {
+  mask <- religion_partition[[label]]
+  add_estimate(
+    "father-only-current-religion", label, "weighted population",
+    survey_total(ext_design, mask, 1e-6), "M", sum(mask), sum(mask)
+  )
+  add_estimate(
+    "father-only-current-religion", label, "share of headline cell",
+    survey_share(ext_design, mask, headline_base, 100), "%",
+    sum(mask), sum(headline_base)
+  )
+}
+suppress_count_partition_complement(
+  "father-only-current-religion", "weighted population"
+)
+suppress_count_partition_complement(
+  "father-only-current-religion", "share of headline cell"
 )
 
 item_masks <- function(base, valid, positive) {
@@ -683,7 +834,7 @@ for (config in shown[1:3]) {
   }
 }
 
-# pn-sizing: 14 rows, including one non-CI bound and one suppressed cell
+# pn-sizing: 17 rows, including one non-CI bound and suppressed diagnostics
 relig_not_jewish <- is.na(scr$RELIGMOD) | scr$RELIGMOD != 5
 bgn <- relig_not_jewish & scr$RELCONSIDER_A %in% 2 & scr$RELRAISED_A %in% 1
 
@@ -699,6 +850,9 @@ if (!setequal(extended_keys, completed_keys) || length(completed_keys) != nrow(e
 bgn_completed_keys <- scr$QKEY[bgn & scr$EXTCOMP %in% 1]
 exact_denom <- ext$QKEY %in% bgn_completed_keys
 exact_numer <- exact_denom & ext$JPARENTS %in% 2
+if (any(exact_denom & !(ext$JEWISHCAT %in% 3))) {
+  stop("linked exact-BG-N denominator is not nested in JEWISHCAT=3")
+}
 
 denom3 <- ext$JEWISHCAT %in% 3
 numer3 <- denom3 & ext$JPARENTS %in% 2
@@ -727,6 +881,11 @@ add_estimate(
   sum(numer3), sum(numer3)
 )
 add_estimate(
+  "pn-sizing", "Post-review no-covariance diagnostic: signed primary product",
+  "estimate", independent_product(bgn, numer3, denom3, 1e-6), "M",
+  sum(numer3), sum(numer3)
+)
+add_estimate(
   "pn-sizing",
   "Post-registration sensitivity: father-only share among linked exact-BG-N completers",
   "estimate", exact_share_fit, "%", sum(exact_numer), sum(exact_denom)
@@ -738,12 +897,24 @@ add_estimate(
   sum(exact_numer), sum(exact_numer)
 )
 add_estimate(
+  "pn-sizing",
+  "Post-review no-covariance diagnostic: linked exact-BG-N product",
+  "estimate", independent_product(bgn, exact_numer, exact_denom, 1e-6), "M",
+  sum(exact_numer), sum(exact_numer)
+)
+add_estimate(
   "pn-sizing", "Sensitivity (i): share among JEWISHCAT in {3,4}", "estimate",
   share34_fit, "%", sum(numer34), sum(denom34)
 )
 add_estimate(
   "pn-sizing", "Sensitivity (i): population under that share", "estimate",
   manual_product(bgn, numer34, denom34, 1e-6), "M", sum(numer34), sum(numer34)
+)
+add_estimate(
+  "pn-sizing",
+  "Post-review no-covariance diagnostic: JEWISHCAT in {3,4} product",
+  "estimate", independent_product(bgn, numer34, denom34, 1e-6), "M",
+  sum(numer34), sum(numer34)
 )
 
 share3_ci <- c(
@@ -775,15 +946,33 @@ add_estimate(
   sum(selection_upper), sum(selection_upper)
 )
 
-result_rows[[length(result_rows) + 1L]] <- empty_result(
-  "pn-sizing",
-  "Post-registration diagnostic: BG-N pool excluding missing/not-answered RELIGMOD",
-  "estimate", "suppressed", "suppressed-complement", "M"
-)
-result_rows[[length(result_rows) + 1L]] <- empty_result(
-  "pn-sizing", "Post-registration diagnostic: primary population under that BG-N pool",
-  "estimate", "suppressed", "suppressed-complement", "M"
-)
+bgn_answered <- bgn & !is.na(scr$RELIGMOD) & !(scr$RELIGMOD %in% 99)
+bgn_unanswered_n <- sum(bgn & !bgn_answered)
+if (status_for(bgn_unanswered_n) == "suppressed") {
+  result_rows[[length(result_rows) + 1L]] <- empty_result(
+    "pn-sizing",
+    "Post-registration diagnostic: BG-N pool excluding missing/not-answered RELIGMOD",
+    "estimate", "suppressed", "suppressed-complement", "M"
+  )
+  result_rows[[length(result_rows) + 1L]] <- empty_result(
+    "pn-sizing",
+    "Post-registration diagnostic: primary population under that BG-N pool",
+    "estimate", "suppressed", "suppressed-complement", "M"
+  )
+} else {
+  add_estimate(
+    "pn-sizing",
+    "Post-registration diagnostic: BG-N pool excluding missing/not-answered RELIGMOD",
+    "estimate", survey_total(scr_design, bgn_answered, 1e-6), "M",
+    sum(bgn_answered), sum(bgn_answered)
+  )
+  add_estimate(
+    "pn-sizing",
+    "Post-registration diagnostic: primary population under that BG-N pool",
+    "estimate", manual_product(bgn_answered, numer3, denom3, 1e-6), "M",
+    sum(numer3), sum(numer3)
+  )
+}
 
 tri <- hh$RAISE %in% 1 & hh$JEWISHCAT %in% 5
 tri3 <- hh$RAISE %in% 1 & hh$JEWISHCAT %in% 3
@@ -799,8 +988,8 @@ add_estimate(
 )
 
 r_results <- do.call(rbind, result_rows)
-if (nrow(r_results) != 132L || anyDuplicated(r_results$key)) {
-  stop("R journal surface expected 132 unique cells; got ", nrow(r_results))
+if (nrow(r_results) != 139L || anyDuplicated(r_results$key)) {
+  stop("R journal surface expected 139 unique cells; got ", nrow(r_results))
 }
 
 python_path <- file.path(out_dir, "python-journal-estimates.csv")
@@ -900,7 +1089,7 @@ report <- c(
   paste0("**Result: ", if (pass) "PASS" else "FAIL", "**"),
   "",
   paste0("Validated ", nrow(r_results), " journal-table cells: ",
-         sum(r_results$kind == "estimate"), " released jackknife estimates, ",
+         sum(r_results$kind == "estimate"), " released interval estimates, ",
          sum(r_results$kind == "test"), " released design-based tests, ",
          sum(r_results$kind == "bound"), " released non-CI bound, and ",
          sum(r_results$kind == "suppressed"),
@@ -912,7 +1101,8 @@ report <- c(
          "; haven ", packageVersion("haven"), "."),
   "- R read Pew's Stata `.dta` files; the Python production path reads the independently shipped `.sav` files.",
   "- Standard totals and ratios used `survey::svrepdesign(type = \"other\")` with the 100 supplied replicate weights, combined weights, scale 99/100, replicate scales 1, and `mse = FALSE` (replicate-mean centering).",
-  "- Cross-file products paired SCRWEIGHTi with EXTWEIGHTi by replicate index. Ratio contrasts were recomputed from each EXTWEIGHTi. Both used the same JK1 variance formula in native R.",
+  "- Cross-file products paired SCRWEIGHTi with EXTWEIGHTi by replicate index. A linked-record deletion/doubling/correlation audit independently confirmed the same suffix ordering for all 100 replicates; the Python/R alignment-score maximum difference was below 1e-8.",
+  "- Three no-covariance product diagnostics used the first-order independent delta variance; they are sensitivity analyses, not conservative bounds.",
   "- Saturated age margins recomputed all eight parentage-by-age rates and the pooled age distribution under every supplied replicate. Age-specific contrasts were paired by replicate.",
   "- Omnibus interactions used survey::svyglm followed by survey::regTermTest(method = \"Wald\"); their 92 denominator df equal 99 design df minus seven non-intercept model df.",
   "- Two-sided intervals use 99 design degrees of freedom and the production implementation's rounded critical value 1.9842.",
@@ -932,7 +1122,9 @@ report <- c(
   "",
   "## Scope",
   "",
-  "This is an independent software/file-format reproduction of the signed variance implementation. It does not create an external benchmark for Pew's unpublished margins of error or independently identify an undocumented jackknife multiplier.",
+  "Pew describes grouped JK2 with case doubling. A conventional scale-1 normalization would increase the production standard errors by sqrt(100/99), approximately 0.5%. The analysis retains the public codebook's executable Stata specification and disclosed 99/100 operational multiplier.",
+  "",
+  "This is an independent software/file-format reproduction of the signed variance implementation. It does not create an external benchmark for Pew's unpublished margins of error or adjudicate that small normalization ambiguity.",
   "",
   "Full released-cell comparisons are in `r-ci-comparison.csv`. Suppressed rows contain no protected counts, estimates, intervals, or test statistics."
 )

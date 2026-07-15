@@ -15,6 +15,14 @@ probability from SciPy. R independently fits `survey::svyglm` and calls
 `survey::regTermTest(method = "Wald")`; the validation compares F statistics,
 both degrees of freedom, and p-values explicitly.
 
+A separate linked-record audit verifies the suffix pairing used for cross-file
+products. For each Screening suffix it identifies the deleted and doubled-like
+case-group signatures, then requires the same-numbered Extended suffix to be
+the unique best match on deleted-set mean, doubled-set mean, and linked-record
+replicate-factor correlation. All 100 suffixes must pass. This is not a
+zero-pattern-equality test: Extended weights are reraked and need not retain
+literal zero weights.
+
 ## One-time setup
 
 R 4.6.1 was installed with Homebrew, followed by CRAN `survey` 4.5 and `haven`
@@ -42,8 +50,8 @@ gitignored.
 Run from the repository root:
 
 ```sh
-UV_CACHE_DIR=/private/tmp/naso-uv-cache \
-  uv run --no-sync python validation/export_python_journal_estimates.py
+uv run python validation/audit_replicate_alignment.py
+uv run python validation/export_python_journal_estimates.py
 Rscript validation/validate_journal_cis.R
 ```
 
@@ -57,6 +65,9 @@ after both CSVs are atomically renamed into place. A successful run writes:
 - `findings/validation/r-ci-comparison.csv`: released-cell Python/R comparison;
 - `findings/validation/python-journal-estimates.csv` and
   `r-journal-estimates.csv`: the two inputs to that comparison.
+- `findings/validation/replicate-index-alignment.csv`: aggregate suffix-level
+  alignment results with no record keys or respondent-level weights;
+- `findings/validation/replicate-index-alignment.md`: concise audit summary.
 
 Suppressed rows retain only their structural key, unit, and suppression status.
 Their counts, numeric estimates, and test statistics are blank in every

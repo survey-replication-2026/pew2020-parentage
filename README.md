@@ -25,7 +25,8 @@ descriptive or post hoc in `docs/descriptive-analysis-addendum.md`.
 - `findings/tables/`: generated aggregate tables with point estimates, 95%
   jackknife confidence intervals, and release-status metadata.
 - `validation/` and `findings/validation/`: independent R implementation and
-  the complete 132-cell Python/R comparison surface.
+  the complete 139-cell Python/R comparison surface, plus a 100-suffix
+  Screening/Extended replicate-alignment audit.
 - `docs/figures/`: figure-generation code and rendered manuscript figures.
 - `docs/coding-rules.md` and `docs/descriptive-analysis-addendum.md`: dated
   decision record, with signer identity withheld for double-anonymous review.
@@ -50,7 +51,9 @@ uv run python docs/figures/make_journal_figures.py
 ```
 
 The tests use synthetic data and run without the Pew files. The remaining
-commands require the registered public-use files in `data/raw/`.
+commands require the registered public-use files in `data/raw/`. The journal
+wrapper runs the fail-closed replicate-alignment audit before writing any table
+that contains a cross-file product.
 
 ## Independent R reproduction
 
@@ -63,11 +66,14 @@ Rscript validation/validate_journal_cis.R
 ```
 
 The R implementation reads Pew's Stata files; the production Python path
-reads the separately distributed SPSS files. At this snapshot, all 132
+reads the separately distributed SPSS files. At this snapshot, all 139
 journal cells pass the independent comparison. Among released cells, the
 maximum absolute Python/R difference is `1.57e-13` for standard errors,
 `1.71e-13` for omnibus F statistics, and `2.33e-15` for p-values. This checks
-implementation agreement, not external confidence-interval coverage.
+implementation agreement, not external confidence-interval coverage. The
+linked-record deletion/doubling/correlation audit also confirms the same
+ordering of all 100 Screening and Extended replicate suffixes without
+asserting literal zero-pattern equality after Extended-weight reraking.
 
 ## Source acknowledgement
 

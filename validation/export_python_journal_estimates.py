@@ -72,7 +72,7 @@ def _blank_row(table_id: str, row: str, column: str, cell) -> dict[str, object]:
 
 
 def export_rows() -> list[dict[str, object]]:
-    """Return all 132 journal cells in stable table/row/column order."""
+    """Return all 139 journal cells in stable table/row/column order."""
     rows: list[dict[str, object]] = []
     hidden = {SUPPRESSED, COMPLEMENT}
     for table in build_journal_tables(Frames()):
@@ -152,9 +152,9 @@ def export_rows() -> list[dict[str, object]]:
                         f"unsupported cell value {type(cell.value)!r} at "
                         f"{common['key']}"
                     )
-    if len(rows) != 132:
+    if len(rows) != 139:
         raise RuntimeError(
-            f"journal surface changed: expected 132 cells, got {len(rows)}"
+            f"journal surface changed: expected 139 cells, got {len(rows)}"
         )
     return rows
 

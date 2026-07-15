@@ -1,8 +1,8 @@
 # Descriptive Analysis Addendum — Parent Configuration, Connection, and Selection Sensitivity
 
-**Version:** 0.3
+**Version:** 0.4
 **Date:** 2026-07-14
-**Status:** POST-REGISTRATION CONSTRUCT-CORRECTION AND METHODOLOGICAL-REVIEW ADDENDUM
+**Status:** POST-REGISTRATION CONSTRUCT-CORRECTION, METHODOLOGICAL-REVIEW, AND REFEREE-RESPONSE ADDENDUM
 
 This addendum freezes the rules for additional descriptive tables requested
 after the first complete manuscript review. It supplements, but does not
@@ -253,8 +253,9 @@ replicate weight, the implementation:
 The common age distribution and all eight cell rates must be recomputed for
 every replicate. AGE4CAT=999 remains excluded. The released table retains the
 standardized mother-only and father-only estimates and their paired
-father-minus-mother contrast, each with replicate-mean JK1 variance and the
-protocol-specified two-sided t(99) interval.
+father-minus-mother contrast, each with replicate-mean variance under the
+signed 99/100 implementation and the protocol-specified two-sided t(99)
+interval.
 
 Version 0.3 also authorizes four age-specific father-minus-mother contrasts for
 each of the two identity outcomes, for eight contrasts total. Each contrast is
@@ -281,7 +282,127 @@ mechanisms in this cross-sectional survey. The tests are descriptive
 diagnostics added after inspection, not causal evidence or preregistered
 hypothesis tests.
 
-## 8. Changelog
+## 8. Referee-response amendment (2026-07-14; version 0.4)
+
+This amendment was written after receipt of a referee report and after
+inspection of provisional values needed to answer it. Before the rules below
+were finalized, the father-only current-religion decomposition, finer
+`RELIGMOD` feasibility counts, the analogous mother-only feasibility counts,
+the paired-versus-independent product intervals, and the replicate-weight
+pattern diagnostics had been inspected. The 1.5 ratio threshold used in the
+replicate audit below was selected after observing a clean separation in the
+Screening replicate-weight ratios. These analyses are therefore explicitly
+post hoc and response-driven. They do not alter the parentage categories,
+identity reconstruction, point weights, signed jackknife implementation, or
+30/100 release thresholds.
+
+### 8.1 Current-religion composition of the father-only headline cell
+
+The base is Extended respondents who report father only (`JPARENTS = 2`), are
+outside Pew's net-Jewish categories (`JEWISHCAT` not in `{1, 2}`), and meet the
+version-0.2 affirmative self-identification reconstruction. It is partitioned
+exhaustively into:
+
+1. **Explicitly Christian-linked present-religion code:** `RELIGMOD` in
+   `{1, 2, 3, 4, 13, 14, 15, 22, 97}`; and
+2. **All other present-religion codes:** every remaining `RELIGMOD` value,
+   including non-Christian, no-religion, and unascertained codes.
+
+For each branch, report the `EXTWEIGHT`-weighted population total and share of
+this father-only base, each with its replicate-weight 95% confidence interval
+and unweighted numerator/base. The two branches are an exhaustive partition,
+so signed complementary suppression applies before release. The table
+contextualizes the reconstructed affirmative outcome; it does not redefine
+that outcome or treat the two religion branches as equivalent identities.
+
+The referee-proposed split between Jewish-plus-other backcodes and
+aside-from-religion affirmative responses is not releasable: provisional
+feasibility inspection found a below-threshold branch, which also requires
+its complement to be withheld. Finer separation of other-religion,
+no-religion, and unascertained codes is likewise not released when the signed
+rule bars the component or its complement. The analogous mother-only
+outside-net affirmative base was inspected, but its two-way split also
+contains a below-threshold branch and is therefore not authorized as a
+released table. No protected branch count is recorded here.
+
+### 8.2 Numeric provenance and complementary-suppression repairs
+
+Every manuscript data value must be a released table cell or a structural
+invariant enforced in code. The unreleased three-number `JEWISHCAT`
+composition of the neither-parent row is removed rather than routed around
+the release rule. For the linked exact-BG-N sensitivity, the implementation
+must fail before calculation unless every selected Extended record has
+`JEWISHCAT = 3`; prose may describe that checked nesting relation but may not
+introduce an otherwise unvalidated count.
+
+The answered-religion BG-N diagnostic and its derived product may be marked
+as complementary suppressions only by applying the general complement rule
+to the exhaustive answered versus missing/not-answered partition. The status
+must change automatically, or fail loudly, if the withheld difference no
+longer falls below the signed threshold. Literal unconditional assignment of
+the complement status is prohibited.
+
+### 8.3 Cross-file replicate alignment and no-covariance sensitivity
+
+Pew's methodology states that the entire weighting and modeling process was
+repeated separately for each of 100 grouped-jackknife replicates. The
+following file-level diagnostic tests whether Screening and Extended suffixes
+carry the same replicate ordering among the one-to-one linked completers.
+For Screening suffix `i`, define the deleted set `D_i` by
+`SCRWEIGHTi = 0` and the doubled-like set `U_i` by
+`SCRWEIGHTi / SCRWEIGHT > 1.5`. For every Extended suffix `j`, form
+`EXTWEIGHTj / EXTWEIGHT` on those linked records. The audit requires the
+same-numbered suffix to be the unique minimum of the mean Extended ratio on
+`D_i`, the unique maximum on `U_i`, and the unique maximum of the linked-record
+correlation between Screening and Extended replicate/full-weight ratios. Any
+failure blocks validation and release of cross-file product output.
+
+The production audit publishes aggregate suffix-level scores and a concise
+summary, never record keys, record-level ratios, or below-threshold design-set
+counts. It records that the 1.5 cutoff falls in an observed gap, but the cutoff
+and provisional diagnostic results are acknowledged above as inspected before
+this amendment. A synthetic suffix-swap fixture must fail the audit. The
+independent R path recomputes the alignment scores from the separately shipped
+Stata files and compares them with the Python artifact.
+
+The paired product intervals remain primary. A referee-requested diagnostic
+also treats the Screening total `T` and Extended share `S` as independent and
+uses the first-order delta variance
+
+`Var_ind(TS) = S^2 Var(T) + T^2 Var(S)`.
+
+Report this no-covariance diagnostic for the signed category-3 product, the
+linked exact-BG-N product, and the broader category-3-plus-affinity product.
+Use the same t(99) critical value and release metadata as the corresponding
+paired estimate. These three rows are part of the Python/R-validated journal
+surface and appear beside the paired products in Online Resource 1. They are
+diagnostics, not conservative bounds: neither nesting nor sample overlap fixes
+the covariance sign.
+
+Pew describes the replicate construction as grouped JK2 with case doubling,
+for which a conventional scale-1 implementation would multiply the present
+standard errors by `sqrt(100/99)`, approximately 1.005. The signed production
+path retains the public codebook's executable Stata specification and its
+99/100 operational multiplier. No published cell-specific margins of error
+are available to adjudicate this approximately 0.5% scaling difference, which
+must be disclosed rather than silently resolved by changing the validated
+interval surface.
+
+The authorized journal surface is 139 cells: the previous 132, four cells in
+the father-only current-religion table, and three no-covariance product
+diagnostics. The 100-suffix alignment audit is a methods artifact, not part of
+the 139-cell estimate surface. The manuscript figures are unaffected because
+their existing table objects do not change.
+
+## 9. Changelog
+
+- **0.4 (2026-07-14):** disclosed inspection of provisional referee-response
+  values; authorized a suppression-safe current-religion decomposition of the
+  father-only outside-net affirmative cell; barred unreleasable finer and
+  mother-only decompositions; required numeric-provenance and mechanical
+  complement repairs; authorized a fail-closed cross-file replicate-order
+  audit and three released no-covariance product diagnostics; documented the
+  grouped-JK2 scaling ambiguity without changing the signed variance path.
 
 - **0.3 (2026-07-14):** documented that age-specific values had been inspected;
   replaced the version-0.2 additive age-standardization implementation with
